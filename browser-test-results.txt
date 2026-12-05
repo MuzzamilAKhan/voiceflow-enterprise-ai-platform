@@ -1,0 +1,3 @@
+Chromium launch: PASS (headless set_content smoke).
+Full browser navigation: BLOCKED (net::ERR_BLOCKED_BY_ADMINISTRATOR for loopback URL).
+No application browser-flow or microphone success claimed. Run tests/browser_smoke.py on your workstation.

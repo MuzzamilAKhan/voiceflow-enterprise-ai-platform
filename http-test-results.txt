@@ -1,0 +1,5 @@
+PASS: live server, HTML, JS, audio worklet, database readiness
+PASS: real HTTP login and conversation creation
+PASS: order lookup and refund escalation
+PASS: persisted history, metrics and escalation closure
+PASS: WER evaluation and session revocation

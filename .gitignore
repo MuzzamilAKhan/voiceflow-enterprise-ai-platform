@@ -1,0 +1,53 @@
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node.js and React
+node_modules/
+dist/
+.vite/
+coverage/
+
+# Database and runtime files
+data/
+*.db*
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# Audio recordings
+*.wav
+*.mp3
+*.ogg
+*.webm
+*.pcm
+
+# Testing artifacts
+.coverage
+htmlcov/
+test-results/
+playwright-report/
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Private keys and credentials
+*.pem
+*.key
+credentials.json
+secrets.json
