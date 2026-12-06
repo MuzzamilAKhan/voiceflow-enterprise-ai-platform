@@ -72,7 +72,7 @@ async function select(c) {
   for (const r of rows) {
     bubble("You", r.text);
     bubble(
-      "Agent",
+      `Agent · ${turnLabel(r)}`,
       r.status === "complete"
         ? r.reply
         : `${r.status}: ${r.error || "pending"}`,
@@ -89,17 +89,32 @@ async function makeConversation() {
   });
   await select(c);
 }
+// These labels describe configuration, not proof of a successful LLM call.
+function providerLabel(p) {
+  if (p.llm_provider === "ollama") {
+    return `${p.mode === "live" ? "HYBRID VOICE" : "LOCAL AI"} · Ollama / ${p.llm_model || "model not reported"}`;
+  }
+  if (p.llm_provider === "openai") return `LIVE VOICE · OpenAI / ${p.llm_model || "model not reported"}`;
+  return p.mode === "live" ? "LIVE VOICE · Rules" : "OFFLINE DEMO · Rules";
+}
+function turnLabel(t) {
+  const tokens = `${t.input_tokens ?? 0} in / ${t.output_tokens ?? 0} out`;
+  return `${t.intent || "unknown"} · ${Math.round(t.total_ms)} ms server turn · ${Math.round(t.agent_ms ?? 0)} ms agent · ${tokens} tokens`;
+}
+
 async function enter() {
   profile = await api("/me");
   $("login").hidden = true;
   $("workspace").hidden = false;
   $("who").textContent = profile.username;
-  $("mode").textContent =
-    profile.mode === "live" ? "LIVE PROVIDERS" : "OFFLINE DEMO";
+  $("mode").textContent = providerLabel(profile);
+  $("mode").title = "Configured provider; individual turns may use deterministic rules or fallback.";
   $("voice-info").textContent =
     profile.mode === "live"
-      ? "Streaming Deepgram STT; stop to receive agent response."
-      : "Offline text scenario. Enable live providers in .env to use microphone.";
+      ? "Deepgram streaming STT and turn-based TTS. Speech requests use provider credits."
+      : profile.llm_provider === "ollama"
+        ? "Local Ollama text inference. Microphone disabled; no cloud speech or LLM API fees in this mode."
+        : "Offline text scenario. Enable live providers in .env to use microphone.";
   await refresh();
   if (!current) await makeConversation();
   lock(false);
@@ -143,9 +158,9 @@ function present(out) {
     note("Turn failed. Start a new request to try again.");
     return;
   }
-  bubble("Agent", t.reply);
+  bubble(`Agent · ${turnLabel(t)}`, t.reply);
   note(
-    `${t.intent} · ${Math.round(t.total_ms)} ms server turn${t.error ? " · audio unavailable" : ""}`,
+    `${turnLabel(t)}${t.error ? " · audio unavailable" : ""}`,
   );
   if (out.audio) {
     if (audioUrl) URL.revokeObjectURL(audioUrl);
