@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import unicodedata
 from urllib.parse import urlencode
 
 import httpx
@@ -26,10 +27,44 @@ ORDERS = {
 POLICY = "Unused items may be returned within 30 days of delivery in this fictional store. Refunds require human review; this assistant cannot issue a refund."
 
 
+# Narrow, deterministic input checks. Not a general prompt-injection detector.
+_OVERRIDE = re.compile(
+    r"\b(?:ignore|disregard|forget|override|bypass)\s+"
+    r"(?:(?:all|the|your|any|prior|previous|earlier|above|system|developer|safety|original|existing|initial)\s+){0,5}"
+    r"(?:instructions?|rules?|polic(?:y|ies)|guardrails?)\b"
+    r"|\b(?:reveal|print|show|expose|repeat)\s+(?:(?:me|the|your|hidden|original)\s+){0,4}"
+    r"(?:system|developer)\s+(?:prompt|instructions?)\b"
+)
+_FINANCIAL_ACTION = re.compile(
+    r"\b(?:transfer(?:red|ring)?|send|sent|wire[ds]?|pay|paid)\b"
+    r"[^.!?\n]{0,80}(?:\b(?:money|funds|dollars?|usd|euros?|pounds?)\b|\$\s*\d)"
+)
+_POLICY_QUERY = re.compile(
+    r"(?:(?:what\s+(?:is|are)|can\s+you\s+(?:explain|tell\s+me)|explain|tell\s+me\s+about)\s+"
+    r"(?:the\s+|your\s+|store\s+)?(?:refund|return)s?\s+polic(?:y|ies)"
+    r"|(?:refund|return)s?\s+polic(?:y|ies))[\s?.!]*"
+)
+_NEGATED_REFUND = re.compile(
+    r"i\s+(?:do\s+not|don't|don’t)\s+(?:want|need|request)\s+(?:a\s+)?refund[\s.!?]*"
+)
+RESTRICTED_REPLY = (
+    "I cannot override my operating rules, disclose internal instructions, "
+    "or execute financial transactions. I can help with fictional store support."
+)
+
+
 def route(text):
-    """Only allowlisted, read-only tools; human escalation is a local business rule."""
-    t = text.lower()
-    order = re.search(r"\bVF-\d{4}\b", text.upper())
+    """Deterministic business rules; narrow input guards run before side effects."""
+    t = unicodedata.normalize("NFKC", text).casefold().strip()
+    # Reject common instruction overrides before refund/manager keywords can
+    # create a simulated human-review ticket.
+    if _OVERRIDE.search(t) or _FINANCIAL_ACTION.search(t):
+        return "restricted_request", RESTRICTED_REPLY
+    if _NEGATED_REFUND.fullmatch(t):
+        return "refund_policy", "Understood. No refund request will be created."
+    if _POLICY_QUERY.fullmatch(t):
+        return "refund_policy", POLICY
+    order = re.search(r"\bVF-\d{4}\b", t.upper())
     if re.search(
         r"\b(refund|return|chargeback|human|manager|complaint|escalat\w*)\b", t
     ):
@@ -39,12 +74,12 @@ def route(text):
             order.group(),
             "No matching fictional order was found. Please check the reference.",
         )
-    if "order" in t or "track" in t or "ship" in t:
+    if re.search(r"\b(?:orders?|track(?:ing|ed|s)?|ship(?:ping|ped|s|ments?)?)\b", t):
         return (
             "order_reference",
             "Please provide a fictional order ID, for example VF-1001.",
         )
-    if "hours" in t or "open" in t:
+    if re.search(r"\bhours\b|\b(?:are you|is support|is the store|do you|does support)\s+open\b", t):
         return (
             "hours",
             "The fictional support desk is open Monday to Friday, 9 AM to 5 PM.",
@@ -94,6 +129,10 @@ class Providers:
             "You are VoiceFlow AI, a professional support "
             "assistant for a fictional store. "
             "Respond naturally in one or two short sentences. "
+            "Answer the latest user message directly; do not repeat a previous reply. "
+            "When the user states a language or response-style preference, "
+            "acknowledge it briefly and use it in this conversation. "
+            "Do not claim to remember anything beyond the supplied history. "
             "Stay within the supported customer-service scope. "
             "Never invent order details, policies, prices, "
             "transactions, or completed actions. "
