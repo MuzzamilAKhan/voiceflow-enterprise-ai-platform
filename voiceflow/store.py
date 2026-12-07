@@ -13,6 +13,25 @@ turns=Table('turns',meta,Column('id',String(36),primary_key=True),Column('conver
 usage=Table('usage_slots',meta,Column('id',String(36),primary_key=True),Column('user_id',ForeignKey('users.id'),index=True,nullable=False),Column('created',Float,nullable=False))
 escalations=Table('escalations',meta,Column('id',String(36),primary_key=True),Column('turn_id',ForeignKey('turns.id',ondelete='CASCADE'),unique=True,nullable=False),Column('user_id',ForeignKey('users.id'),index=True,nullable=False),Column('status',String(20),nullable=False),Column('created',Float,nullable=False))
 
+# Additive schema: existing turns remain untouched and historical provider is unknown.
+turn_telemetry = Table(
+    'turn_telemetry', meta,
+    Column('turn_id', ForeignKey('turns.id', ondelete='CASCADE'), primary_key=True),
+    Column('actual_provider', String(32), nullable=False),
+    Column('actual_model', String(200)),
+    Column('fallback_reason', String(80)),
+    Column('llm_ms', Float),
+    Column('load_ms', Float),
+    Column('tokens_per_second', Float),
+)
+
+
+def turn_query():
+    return select(turns, *[c for c in turn_telemetry.c if c.name != 'turn_id']).select_from(
+        turns.outerjoin(turn_telemetry, turns.c.id == turn_telemetry.c.turn_id)
+    )
+
+
 def uid(): return str(uuid.uuid4())
 def hash_token(t): return hashlib.sha256(t.encode()).hexdigest()
 def password_hash(p,salt=None):
@@ -61,12 +80,12 @@ class Store:
     def list_conversations(self,user):
         with self.engine.connect() as c: return [dict(r) for r in c.execute(select(conversations).where(conversations.c.user_id==user).order_by(conversations.c.created.desc()).limit(100)).mappings()]
     def history(self,user,cid):
-        with self.engine.connect() as c: return [dict(r) for r in reversed(c.execute(select(turns).where(turns.c.user_id==user,turns.c.conversation_id==cid).order_by(turns.c.created.desc(),turns.c.id.desc()).limit(100)).mappings().all())]
+        with self.engine.connect() as c: return [dict(r) for r in reversed(c.execute(turn_query().where(turns.c.user_id==user,turns.c.conversation_id==cid).order_by(turns.c.created.desc(),turns.c.id.desc()).limit(100)).mappings().all())]
     def erase(self,user,cid):
         with self.engine.begin() as c: return c.execute(delete(conversations).where(conversations.c.user_id==user,conversations.c.id==cid)).rowcount
     def get_request(self,user,rid):
         with self.engine.connect() as c:
-            r=c.execute(select(turns).where(turns.c.user_id==user,turns.c.request_id==rid)).mappings().first(); return dict(r) if r else None
+            r=c.execute(turn_query().where(turns.c.user_id==user,turns.c.request_id==rid)).mappings().first(); return dict(r) if r else None
     def consume_quota(self,user,daily):
         with self.engine.begin() as c:
             # Lock user row before the quota read, including SQLite's single writer.
@@ -81,14 +100,18 @@ class Store:
             c.execute(insert(turns).values(**r))
             return r['id']
     def finish(self,tid,user,values,escalate=False):
+        values = dict(values)
+        telemetry = values.pop('telemetry', None)
         with self.engine.begin() as c:
             changed=c.execute(update(turns).where(turns.c.id==tid,turns.c.user_id==user,turns.c.status=='processing').values(**values)).rowcount
+            if changed and telemetry is not None:
+                c.execute(insert(turn_telemetry).values(turn_id=tid, **telemetry))
             if changed and escalate: c.execute(insert(escalations).values(id=uid(),turn_id=tid,user_id=user,status='open',created=time.time()))
-            r=c.execute(select(turns).where(turns.c.id==tid,turns.c.user_id==user)).mappings().first()
+            r=c.execute(turn_query().where(turns.c.id==tid,turns.c.user_id==user)).mappings().first()
             return dict(r) if r else None
     def metrics(self,user):
         with self.engine.connect() as c:
-            rows=[dict(r) for r in c.execute(select(turns).where(turns.c.user_id==user).order_by(turns.c.created.desc()).limit(1000)).mappings()]
+            rows=[dict(r) for r in c.execute(turn_query().where(turns.c.user_id==user).order_by(turns.c.created.desc()).limit(1000)).mappings()]
             esc=c.scalar(select(func.count()).select_from(escalations).where(escalations.c.user_id==user,escalations.c.status=='open'))
         good=[r for r in rows if r['status']=='complete']; times=sorted(r['total_ms'] for r in good)
         import math

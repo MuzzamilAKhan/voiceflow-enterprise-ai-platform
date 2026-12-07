@@ -97,9 +97,31 @@ function providerLabel(p) {
   if (p.llm_provider === "openai") return `LIVE VOICE · OpenAI / ${p.llm_model || "model not reported"}`;
   return p.mode === "live" ? "LIVE VOICE · Rules" : "OFFLINE DEMO · Rules";
 }
+function actualProvider(t) {
+  if (t.fallback_reason) return "Rules (fallback: " + t.fallback_reason + ")";
+  if (t.actual_provider === "deterministic") return "Rules";
+  if (t.actual_provider === "ollama" || t.actual_provider === "openai") {
+    const label = t.actual_provider === "ollama" ? "Ollama" : "OpenAI";
+    const speed = t.tokens_per_second == null ? "" : ` · ${t.tokens_per_second.toFixed(2)} tok/s`;
+    return `${label}${t.actual_model ? " / " + t.actual_model : ""}${speed}`;
+  }
+  return "Provider not recorded";
+}
+async function refreshProviderHealth() {
+  const button = $("provider-health");
+  button.disabled = true;
+  try {
+    const h = await api("/provider-health");
+    button.textContent = "LLM health: " + h.status.replaceAll("_", " ");
+  } catch {
+    button.textContent = "LLM health: check failed";
+  } finally {
+    button.disabled = false;
+  }
+}
 function turnLabel(t) {
   const tokens = `${t.input_tokens ?? 0} in / ${t.output_tokens ?? 0} out`;
-  return `${t.intent || "unknown"} · ${Math.round(t.total_ms)} ms server turn · ${Math.round(t.agent_ms ?? 0)} ms agent · ${tokens} tokens`;
+  return `${actualProvider(t)} · ${t.intent || "unknown"} · ${Math.round(t.total_ms)} ms server turn · ${Math.round(t.agent_ms ?? 0)} ms agent · ${tokens} tokens`;
 }
 
 async function enter() {
@@ -108,6 +130,13 @@ async function enter() {
   $("workspace").hidden = false;
   $("who").textContent = profile.username;
   $("mode").textContent = providerLabel(profile);
+  if (!$("provider-health")) {
+    const button = node("button", "Check LLM health", "outline");
+    button.id = "provider-health";
+    button.onclick = refreshProviderHealth;
+    $("mode").after(button);
+  }
+  void refreshProviderHealth();
   $("mode").title = "Configured provider; individual turns may use deterministic rules or fallback.";
   $("voice-info").textContent =
     profile.mode === "live"

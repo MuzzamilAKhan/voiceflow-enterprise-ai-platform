@@ -57,6 +57,24 @@ class OllamaProvider:
         # Limit CPU and RAM pressure within this process.
         self._semaphore = asyncio.Semaphore(1)
 
+    async def health(self) -> dict[str, str]:
+        """Check local model discovery without loading or generating tokens."""
+        try:
+            async with asyncio.timeout(3):
+                async with httpx.AsyncClient(
+                    timeout=3, trust_env=False, follow_redirects=False
+                ) as client:
+                    response = await client.get(f"{self.base_url}/api/tags")
+                    response.raise_for_status()
+                    data = response.json()
+            models = data["models"]
+            if not isinstance(models, list) or any(not isinstance(m, dict) for m in models):
+                raise ValueError("invalid model list")
+            found = any(self.model in (m.get("name"), m.get("model")) for m in models)
+            return {"status": "available" if found else "model_missing"}
+        except (httpx.HTTPError, TimeoutError, KeyError, TypeError, ValueError, AttributeError):
+            return {"status": "unavailable"}
+
     async def generate(
         self,
         messages: list[dict[str, str]],

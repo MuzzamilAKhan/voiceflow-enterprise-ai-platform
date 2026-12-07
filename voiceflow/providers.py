@@ -55,6 +55,23 @@ def route(text):
     )
 
 
+class AgentAnswer(tuple):
+    """Four-item legacy result plus request-scoped execution metadata."""
+
+    def __new__(cls, reply, intent, inp, out, *, provider, model=None,
+                fallback_reason=None, llm_ms=None, load_ms=None, tokens_per_second=None):
+        obj = super().__new__(cls, (reply, intent, inp, out))
+        obj.telemetry = {
+            "actual_provider": provider,
+            "actual_model": model,
+            "fallback_reason": fallback_reason,
+            "llm_ms": llm_ms,
+            "load_ms": load_ms,
+            "tokens_per_second": tokens_per_second,
+        }
+        return obj
+
+
 class Providers:
     def __init__(self, settings):
         self.s = settings
@@ -128,27 +145,32 @@ class Providers:
 
         # Business operations remain under deterministic backend control.
         if intent != "general":
-            return fact, intent, 0, 0
+            return AgentAnswer(fact, intent, 0, 0, provider="deterministic")
 
         provider = self.s.effective_llm_provider
         if provider == "deterministic":
-            return fact, intent, 0, 0
+            return AgentAnswer(fact, intent, 0, 0, provider="deterministic")
 
         messages = self.build_messages(text, history, fact)
 
         if provider == "ollama":
             try:
                 result = await self.ollama.generate(messages)
-                return (
-                    result["content"],
-                    intent,
-                    result["input_tokens"],
-                    result["output_tokens"],
+                return AgentAnswer(
+                    result["content"], intent,
+                    result["input_tokens"], result["output_tokens"],
+                    provider="ollama", model=self.ollama.model,
+                    llm_ms=result.get("total_ms"),
+                    load_ms=result.get("load_ms"),
+                    tokens_per_second=result.get("tokens_per_second"),
                 )
             except OllamaProviderError:
                 logger.warning("ollama_fallback provider=deterministic")
                 # Never fall back to an external or paid LLM.
-                return fact, intent, 0, 0
+                return AgentAnswer(
+                    fact, intent, 0, 0, provider="deterministic",
+                    fallback_reason="ollama_unavailable",
+                )
 
         if provider == "openai":
             try:
@@ -170,11 +192,11 @@ class Providers:
                 if not isinstance(answer, str) or not answer.strip():
                     raise ValueError("empty reply")
 
-                return (
-                    answer.strip()[:1200],
-                    intent,
+                return AgentAnswer(
+                    answer.strip()[:1200], intent,
                     int(usage.get("prompt_tokens", 0)),
                     int(usage.get("completion_tokens", 0)),
+                    provider="openai", model=self.s.llm_model,
                 )
             except (
                 httpx.HTTPError,
@@ -185,7 +207,7 @@ class Providers:
             ) as exc:
                 raise ProviderError("agent_unavailable") from exc
 
-        return fact, intent, 0, 0
+        return AgentAnswer(fact, intent, 0, 0, provider="deterministic")
 
     async def speak(self, text):
         if self.s.mode == "demo":

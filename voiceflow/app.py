@@ -186,6 +186,15 @@ def create_app(settings=None, providers=None):
             "max_audio_seconds": s.max_audio_seconds,
         }
 
+    @api.get("/api/provider-health")
+    async def provider_health(u=Depends(current)):
+        provider = s.effective_llm_provider
+        status = "not_required" if provider == "deterministic" else "not_checked"
+        if provider == "ollama":
+            adapter = getattr(p, "ollama", None)
+            status = (await adapter.health())["status"] if adapter else "unavailable"
+        return {"provider": provider, "model": s.active_llm_model, "status": status}
+
     @api.get("/api/conversations")
     def list_c(u=Depends(current)):
         return store.list_conversations(u["id"])
@@ -264,7 +273,12 @@ def create_app(settings=None, providers=None):
                 await emit({"type": "stage", "stage": "thinking"})
             history = store.history(u["id"], cid)
             a = time.perf_counter()
-            reply, intent, inp, out = await p.answer(text, history)
+            answer = await p.answer(text, history)
+            reply, intent, inp, out = answer
+            # Custom/legacy adapters can still return a plain four-item tuple.
+            telemetry = getattr(answer, "telemetry", None)
+            if telemetry is not None:
+                result["telemetry"] = telemetry
             result.update(
                 reply=reply,
                 intent=intent,
